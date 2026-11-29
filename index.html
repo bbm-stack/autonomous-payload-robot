@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-1 Dashboard</title>
+<style>
+:root{
+  --bg:#dfe3e6; --panel:#f3f5f6; --ink:#17212b; --mute:#5d6872; --rule:#c3cacf;
+  --tape:#f5c400; --stop:#c8102e; --ok:#1f8a5b; --info:#2b6cb0;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#10161c; --panel:#18212a; --ink:#e8edf0; --mute:#92a0ab; --rule:#2c3944; color-scheme:dark; }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:12px;max-width:1100px;margin:0 auto}
+h2{font-size:13px;font-weight:650;margin:0 0 8px;letter-spacing:.01em;color:var(--mute)}
+.num{font-variant-numeric:tabular-nums}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:6px}
+.bar b{font-size:17px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--stop);display:inline-block;margin-right:6px}
+.dot.on{background:var(--ok)}
+.badge{padding:2px 10px;border-radius:3px;font-weight:700;background:var(--tape);color:#17212b}
+.badge.EMERGENCY_STOP{background:var(--stop);color:#fff}
+.badge.IDLE{background:#8fa0ad}
+.badge.NAVIGATING{background:var(--ok);color:#fff}
+.badge.MANUAL_OVERRIDE{background:var(--info);color:#fff}
+.err{color:#ff8a8a;font-weight:650}
+.stage{margin:12px 0;background:var(--panel);border-radius:6px;padding:8px}
+svg{width:100%;height:auto;display:block;touch-action:manipulation}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.panel{background:var(--panel);border-radius:6px;padding:14px}
+label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+select,input{width:100%;padding:8px;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--ink);font:inherit}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.row>*{flex:1}
+button{font:inherit;font-weight:650;padding:10px 12px;border-radius:4px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;min-height:44px}
+button:hover{background:var(--rule)}
+button.go{background:var(--ok);border-color:var(--ok);color:#fff}
+button.go:hover{filter:brightness(1.1)}
+button.estop{background:var(--stop);border-color:var(--stop);color:#fff;font-size:18px;min-height:60px}
+button.on{background:var(--ink);color:var(--bg)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--tape);outline-offset:1px}
+.cmds{font-size:13px;color:var(--mute);margin-top:8px;word-break:break-word}
+.irs{display:flex;gap:8px;margin-top:8px}
+.ir{flex:1;height:30px;background:var(--rule);border-radius:3px;display:grid;place-items:center;font-size:13px;font-weight:650;color:var(--ink)}
+.ir.on{background:var(--tape);color:#17212b}
+.ir.bad{outline:2px solid var(--stop);outline-offset:-2px}
+#pad{width:170px;height:170px;margin:6px auto 0;border-radius:50%;background:var(--bg);border:2px solid var(--rule);position:relative;touch-action:none}
+#knob{width:62px;height:62px;border-radius:50%;background:var(--ink);position:absolute;left:54px;top:54px}
+#pad.off{opacity:.35}
+.tag{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;user-select:all}
+#log{height:110px;overflow:auto;white-space:pre-wrap;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;color:var(--mute)}
+.tel{display:flex;gap:6px 14px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+
+<div class="bar" role="status">
+  <span><i class="dot" id="dot"></i><span id="conn">Connecting</span></span>
+  <span class="badge IDLE" id="state">IDLE</span>
+  <span>Battery <b class="num" id="bat">--</b> V (<span id="pct" class="num">--</span>%)</span>
+  <span>Ahead <b class="num" id="dist">--</b> cm</span>
+  <span>Node <b id="node">--</b></span>
+  <span>Heading <b class="num" id="hd">--</b>&deg;</span>
+  <span id="err" class="err"></span>
+</div>
+
+<div class="stage"><svg id="map" viewBox="0 0 420 300" role="img" aria-label="Route map"></svg></div>
+
+<div class="grid">
+  <section class="panel">
+    <h2>Send a delivery</h2>
+    <label for="from">From</label>
+    <select id="from"></select>
+    <label for="to">To</label>
+    <select id="to"></select>
+    <div class="row">
+      <button id="plan">Plan route</button>
+      <button id="go" class="go" disabled>Start delivery</button>
+    </div>
+    <div class="cmds" id="plantext">Choose a destination and plan a route.</div>
+    <label for="hdsel">Robot is facing</label>
+    <select id="hdsel">
+      <option value="0">Up (0&deg;)</option><option value="90">Right (90&deg;)</option>
+      <option value="180">Down (180&deg;)</option><option value="270">Left (270&deg;)</option>
+    </select>
+    <div class="row"><button id="cancel">Cancel route</button></div>
+  </section>
+
+  <section class="panel">
+    <h2>Teach the map</h2>
+    <div class="cmds" id="tmsg">Put the robot on a tag and set which way it faces. Start, then drive it from tag to tag and the map builds itself.</div>
+    <div class="row"><button id="tstart">Start teaching here</button><button id="tcancel" disabled>Discard</button></div>
+    <div id="tctl" hidden>
+      <label for="tturn">At this tag, first</label>
+      <select id="tturn"><option value="NONE">Go straight</option><option value="TURN_LEFT">Turn left</option><option value="TURN_RIGHT">Turn right</option><option value="TURN_AROUND">Turn around</option></select>
+      <div class="row"><button id="tdrive" class="go">Drive to next tag</button></div>
+      <div id="tnodes"></div>
+      <div class="row"><button id="tsave">Save map to robot</button><button id="tdl">Download copy</button></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Drive by hand</h2>
+    <div class="row"><button id="manual">Take manual control</button></div>
+    <div id="pad" class="off" aria-label="Joystick"><div id="knob"></div></div>
+    <div class="cmds" style="text-align:center">Forward is blocked automatically when something is within 15 cm.</div>
+  </section>
+
+  <section class="panel">
+    <h2>Safety</h2>
+    <div class="row"><button class="estop" id="estop">EMERGENCY STOP</button></div>
+    <div class="row"><button id="reset">Clear stop</button></div>
+    <div class="cmds">Space bar also stops the robot.</div>
+  </section>
+
+  <section class="panel">
+    <h2>Setup and tuning</h2>
+    <div class="row"><button id="stest">Test line sensors</button><button id="gyro">Re-zero gyro</button></div>
+    <div class="cmds">The boxes below light when the left or right line sensor sees the line. Normally the tape runs between them and both say floor. To adjust a sensor, turn the blue screw on its FC-51 until its small LED is off over the line and on over the floor. Then put the robot centred on the line and press Test: it sweeps side to side and checks both sensors. Keep the robot still to re-zero the gyro.</div>
+    <div class="irs"><div class="ir" id="irL">Left: floor</div><div class="ir" id="irR">Right: floor</div></div>
+    <div class="row">
+      <div><label for="kh">Steer gain</label><input id="kh" type="number" step="0.5" min="0" max="20"></div>
+      <div><label for="es">Step &deg;</label><input id="es" type="number" step="0.5" min="0" max="15"></div>
+      <div><label for="er">Swing &deg;/s</label><input id="er" type="number" step="1" min="0" max="200"></div>
+      <div><label for="spd">Speed</label><input id="spd" type="number" step="5" min="30" max="255"></div>
+    </div>
+    <div class="row"><button id="apply">Save tuning</button></div>
+  </section>
+
+  <section class="panel">
+    <h2>Tags and sensors</h2>
+    <div>Last tag scanned: <span class="tag" id="uid">none yet</span></div>
+    <div class="cmds">Copy this ID into <b>map.json</b> as the node's <b>uid</b>.</div>
+    <div class="tel num" style="margin-top:8px">
+      <span>RFID <b id="rf">--</b></span><span>Gyro <b id="gy">--</b></span>
+      <span>Line sensors <b id="sens">--</b></span><span>Progress <b id="prog">--</b></span>
+    </div>
+    <h2 style="margin-top:12px">Log</h2>
+    <div id="log"></div>
+  </section>
+</div>
+
+<script>
+let map={nodes:[],edges:[]}, adj={}, ws, tel={}, plan=null, manual=false, manualReqAt=0, joy={x:0,y:0,on:false}, teach=null;
+const $=id=>document.getElementById(id);
+const log=m=>{const l=$('log');l.textContent+=new Date().toLocaleTimeString()+'  '+m+'\n';l.scrollTop=l.scrollHeight};
+const connected=()=>ws&&ws.readyState===1;
+const send=o=>{if(connected())ws.send(JSON.stringify(o))};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const errText=e=>String(e).replaceAll('_',' ');
+const view=()=>teach||map;
+const nodeById=id=>view().nodes.find(n=>n.id===id);   // for drawing (teach map while teaching)
+const mapNode=id=>map.nodes.find(n=>n.id===id);       // route planning always uses the saved map
+const hasUid=n=>n&&n.uid&&!/^REPLACE/i.test(n.uid);
+
+/* ---------- map ---------- */
+async function loadMapJSON(){
+  try{
+    map=await (await fetch('/api/map',{cache:'no-store'})).json();   // no stale copy after a save
+  }catch(e){log('Could not load map: '+e);return}
+  map.nodes=Array.isArray(map.nodes)?map.nodes:[]; map.edges=Array.isArray(map.edges)?map.edges:[];
+  // an edge naming a node that doesn't exist used to crash the page; skip it and say so
+  const ids=new Set(map.nodes.map(n=>n.id));
+  map.edges=map.edges.filter(e=>{const ok=ids.has(e.from)&&ids.has(e.to)&&Number.isFinite(e.dir);
+    if(!ok)log('map.json: skipping bad edge '+JSON.stringify(e)); return ok});
+  adj={}; map.nodes.forEach(n=>adj[n.id]=[]);
+  map.edges.forEach(e=>{
+    adj[e.from].push({to:e.to,dir:e.dir,len:e.len||1});
+    adj[e.to].push({to:e.from,dir:(e.dir+180)%360,len:e.len||1});
+  });
+  for(const s of [$('from'),$('to')]){
+    s.innerHTML=map.nodes.map(n=>`<option value="${esc(n.id)}">${esc(n.name)} (${esc(n.id)})</option>`).join('');
+  }
+  $('from').insertAdjacentHTML('afterbegin','<option value="">Current location</option>');
+  $('from').value='';
+  const missing=map.nodes.filter(n=>!hasUid(n)).map(n=>n.id);
+  if(missing.length)log('No tag ID yet for node(s) '+missing.join(', ')+'. Scan each tag and copy its ID into map.json, or use Teach.');
+  drawMap();
+}
+function drawMap(){
+  const svg=$('map'),V=view(); let h='';
+  if(V.nodes.length){
+    const xs=V.nodes.map(n=>n.x),ys=V.nodes.map(n=>n.y),x0=Math.min(...xs),y0=Math.min(...ys);
+    svg.setAttribute('viewBox',`${x0-60} ${y0-50} ${Math.max(300,Math.max(...xs)-x0+120)} ${Math.max(200,Math.max(...ys)-y0+110)}`);
+  }
+  V.edges.forEach(e=>{const a=nodeById(e.from),b=nodeById(e.to); if(!a||!b)return;
+    h+=`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--rule)" stroke-width="10" stroke-linecap="round"/>`});
+  if(plan&&!teach) for(let i=0;i<plan.path.length-1;i++){const a=nodeById(plan.path[i]),b=nodeById(plan.path[i+1]);
+    h+=`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="var(--tape)" stroke-width="10" stroke-linecap="round"/>`}
+  V.nodes.forEach(n=>{
+    h+=`<circle cx="${n.x}" cy="${n.y}" r="15" fill="var(--panel)" stroke="var(--ink)" stroke-width="3"/>
+        <text x="${n.x}" y="${n.y+5}" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">${esc(n.id)}</text>
+        <text x="${n.x}" y="${n.y+34}" text-anchor="middle" font-size="12" fill="var(--mute)">${esc(n.name)}</text>`});
+  const cur=teach?teach.nodes.find(n=>n.uid===tel.uid):nodeById(tel.node);
+  if(cur) h+=`<g transform="translate(${cur.x} ${cur.y}) rotate(${tel.hd||0})"><path d="M0 -26 L9 -10 L-9 -10 Z" fill="var(--stop)"/></g>`;
+  svg.innerHTML=h;
+}
+
+/* ---------- path planning (runs in the browser) ---------- */
+function calculateShortestPath(a,b){
+  const dist={},prev={},Q=new Set(map.nodes.map(n=>n.id));
+  if(!Q.has(a)||!Q.has(b))return null;
+  map.nodes.forEach(n=>dist[n.id]=Infinity); dist[a]=0;
+  while(Q.size){
+    let u=null; Q.forEach(k=>{if(u===null||dist[k]<dist[u])u=k});
+    if(dist[u]===Infinity)break; Q.delete(u); if(u===b)break;
+    (adj[u]||[]).forEach(e=>{const alt=dist[u]+e.len; if(alt<dist[e.to]){dist[e.to]=alt;prev[e.to]=u}});
+  }
+  if(dist[b]===Infinity)return null;
+  const path=[]; for(let c=b;c!==undefined;c=prev[c])path.unshift(c); return path;
+}
+function convertPathToCommands(path,startHeading){
+  let h=startHeading; const out=[];
+  for(let i=0;i<path.length-1;i++){
+    const e=adj[path[i]].find(x=>x.to===path[i+1]);
+    let d=Math.round((((e.dir-h)%360)+540)%360-180); d=Math.round(d/90)*90;
+    if(d===90)out.push({c:'TURN_RIGHT'}); else if(d===-90)out.push({c:'TURN_LEFT'}); else if(Math.abs(d)===180)out.push({c:'TURN_AROUND'});
+    out.push({c:'FORWARD',uid:mapNode(path[i+1]).uid});
+    h=e.dir;
+  }
+  out.push({c:'STOP'}); return out;
+}
+function sendCommandArray(cmds){send({t:'route',cmds})}
+function clearPlan(msg){plan=null;$('go').disabled=true;if(msg)$('plantext').textContent=msg;drawMap()}
+
+$('plan').onclick=()=>{
+  if(teach){$('plantext').textContent='Finish or discard teaching first.';return}
+  const from=$('from').value||tel.node, to=$('to').value;
+  if(!from||from==='?'){$('plantext').textContent='Current location unknown. Choose a start node, or drive over a mapped tag.';return}
+  if(from===to){$('plantext').textContent='Start and destination are the same.';return}
+  const path=calculateShortestPath(from,to);
+  if(!path){$('plantext').textContent='No route between those nodes.';clearPlan();return}
+  // a placeholder UID ("REPLACE_B") can never match a real tag, so the robot would stop with WRONG NODE
+  const bad=path.slice(1).map(mapNode).filter(n=>!hasUid(n)).map(n=>n.id);
+  if(bad.length){clearPlan('No tag ID set for node '+bad.join(', ')+'. Scan the tag, copy its ID into map.json and re-upload, or build the map with Teach.');return}
+  const hd=(typeof tel.hd==='number')?tel.hd:0;
+  plan={path,cmds:convertPathToCommands(path,hd),sent:0,ran:false};
+  $('plantext').textContent=path.join(' → ')+'  |  '+plan.cmds.map(c=>c.c.replace('TURN_','').toLowerCase()).join(', ');
+  $('go').disabled=false; drawMap();
+};
+$('go').onclick=()=>{
+  if(!plan||plan.sent)return;
+  if(!connected()){log('Not connected, route not sent');return}
+  if(tel.s!=='IDLE'&&tel.s!=='NODE_ARRIVED'){$('plantext').textContent='The robot is busy ('+errText(tel.s)+'). Wait for it to be idle.';return}
+  sendCommandArray(plan.cmds); plan.sent=Date.now(); plan.ran=false; $('go').disabled=true;   // no double-send
+  log('Route sent: '+plan.path.join('>'));
+};
+$('cancel').onclick=()=>send({t:'cancel'});
+$('hdsel').onchange=e=>send({t:'heading',v:+e.target.value});
+
+/* ---------- safety / setup ---------- */
+const estop=()=>{
+  if(!connected()){log('NOT CONNECTED - emergency stop could not be sent!');return}   // was silent
+  send({t:'estop'});log('Emergency stop');
+};
+$('estop').onclick=estop;
+addEventListener('keydown',e=>{if(e.code==='Space'&&e.target.tagName!=='INPUT'&&e.target.tagName!=='SELECT'){e.preventDefault();estop()}});
+$('reset').onclick=()=>send({t:'reset'});
+$('stest').onclick=()=>{send({t:'sensortest'});log('Testing the line sensors')};
+$('gyro').onclick=()=>{send({t:'gyrocal'});log('Re-zeroing gyro')};
+$('apply').onclick=()=>{
+  // an empty box would otherwise be sent as 0 and saved to flash. Check all four first.
+  const raw=['kh','es','er','spd'].map(id=>$(id).value.trim()), v=raw.map(Number);
+  if(raw.some(s=>s==='')||v.some(x=>!Number.isFinite(x)||x<0)){log('Tuning not saved: fill in all four boxes with numbers of 0 or more');return}
+  if(v[0]>20||v[1]>15||v[2]>200||v[3]<30||v[3]>255){log('Tuning not saved: allowed ranges are steer gain 0-20, step 0-15, swing 0-200, speed 30-255');return}
+  send({t:'tune',kh:v[0],es:v[1],er:v[2],speed:Math.round(v[3])});log('Tuning saved');
+};
+
+/* ---------- manual joystick ---------- */
+const knobHome=()=>{$('knob').style.left='54px';$('knob').style.top='54px'};
+function setManualUI(on){
+  manual=on; $('manual').classList.toggle('on',on);
+  $('manual').textContent=on?'Release manual control':'Take manual control';
+  $('pad').classList.toggle('off',!on);
+  if(!on){joy={x:0,y:0,on:false};knobHome()}
+}
+$('manual').onclick=()=>{const on=!manual; send({t:'manual',on}); manualReqAt=Date.now(); setManualUI(on)};
+function handleManualJoystickInput(x,y){joy.x=x;joy.y=y}
+(()=>{
+  const pad=$('pad'),knob=$('knob');
+  const move=e=>{const r=pad.getBoundingClientRect(),R=r.width/2;
+    let dx=e.clientX-(r.left+R),dy=e.clientY-(r.top+R),m=Math.hypot(dx,dy); if(m>R*.7){dx*=R*.7/m;dy*=R*.7/m}
+    knob.style.left=(R-31+dx)+'px'; knob.style.top=(R-31+dy)+'px';
+    handleManualJoystickInput(+(dx/(R*.7)).toFixed(2),+(-dy/(R*.7)).toFixed(2))};
+  pad.addEventListener('pointerdown',e=>{if(!manual)return;pad.setPointerCapture(e.pointerId);joy.on=true;move(e)});
+  pad.addEventListener('pointermove',e=>{if(joy.on)move(e)});
+  const end=()=>{joy.on=false;knobHome();handleManualJoystickInput(0,0)};
+  pad.addEventListener('pointerup',end); pad.addEventListener('pointercancel',end);
+})();
+
+/* ---------- link ---------- */
+function connect(){
+  ws=new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen=()=>{$('dot').classList.add('on');$('conn').textContent='Connected';log('Connected')};
+  ws.onclose=()=>{$('dot').classList.remove('on');$('conn').textContent='Reconnecting';setManualUI(false);setTimeout(connect,1500)};
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}
+    if(m.t==='tel')updateDashboardUI(m); else if(m.t==='cfg'){$('kh').value=m.kh;$('es').value=m.es;$('er').value=m.er;$('spd').value=m.speed}};
+}
+setInterval(()=>send({t:'ping'}),500);
+setInterval(()=>{if(manual)send({t:'joy',x:joy.x,y:joy.y})},50);
+
+/* ---------- teach mode: build map.json from a driven run ---------- */
+const nodeLetter=i=>i<26?String.fromCharCode(65+i):'N'+(i+1);
+function renderTeach(){
+  $('tnodes').innerHTML=teach.nodes.map((n,i)=>`<label for="tn${i}">Node ${esc(n.id)} <span class="tag">${esc(n.uid)}</span></label><input id="tn${i}" value="${esc(n.name)}" data-i="${i}">`).join('');
+  document.querySelectorAll('#tnodes input').forEach(el=>el.oninput=()=>{teach.nodes[+el.dataset.i].name=el.value||('Place '+teach.nodes[+el.dataset.i].id);drawMap()});
+  drawMap();
+}
+$('tstart').onclick=()=>{
+  if(!tel.uid||tel.s!=='IDLE'){$('tmsg').textContent='Rest the robot on a tag and wait for it to be idle first.';return}
+  clearPlan();
+  teach={nodes:[{id:'A',name:'Start',uid:tel.uid,x:0,y:0}],edges:[],cur:'A',lastArr:tel.arr||0,busy:false,sentAt:0,ran:false};
+  $('tctl').hidden=false;$('tcancel').disabled=false;$('tstart').disabled=true;$('plan').disabled=true;
+  $('tmsg').textContent='Pick a turn for this tag, then drive to the next one. Explore every branch; drive back with "Turn around" to try another.';
+  renderTeach();
+};
+$('tdrive').onclick=()=>{
+  if(!teach||teach.busy)return;
+  if(tel.s!=='IDLE'){$('tmsg').textContent='Wait until the robot is idle ('+errText(tel.s||'no data')+').';return}
+  const t=$('tturn').value, cmds=[]; if(t!=='NONE')cmds.push({c:t});
+  cmds.push({c:'FORWARD',uid:''});
+  teach.busy=true; teach.ran=false; teach.sentAt=Date.now(); $('tmsg').textContent='Driving...'; send({t:'route',cmds});
+};
+function onTeachArrival(d){
+  const prev=teach.nodes.find(n=>n.id===teach.cur), dir=((d.hd%360)+360)%360;
+  let node=teach.nodes.find(n=>n.uid===d.uid);
+  if(!node){const id=nodeLetter(teach.nodes.length),R=110;
+    node={id,name:'Place '+id,uid:d.uid,x:Math.round(prev.x+R*Math.sin(dir*Math.PI/180)),y:Math.round(prev.y-R*Math.cos(dir*Math.PI/180))};
+    teach.nodes.push(node)}
+  if(node.id!==prev.id&&!teach.edges.some(e=>(e.from===prev.id&&e.to===node.id)||(e.from===node.id&&e.to===prev.id)))
+    teach.edges.push({from:prev.id,to:node.id,dir,len:Math.max(0.1,Math.round(d.leg/100)/10)});
+  teach.cur=node.id; teach.busy=false;
+  $('tmsg').textContent=`Reached node ${node.id}. Choose the next turn, or save the map when every branch is done.`;
+  renderTeach();
+}
+// the old check called the run "stopped" if the robot still read IDLE 800 ms after sending.
+// During a turn the firmware used to freeze telemetry at IDLE, so every "turn, then drive" step
+// failed. Now: wait until the robot has been seen running, and only then treat IDLE as the end.
+// An obstacle pause (auto-resume) is not a failure; a user or battery stop is.
+function teachUpdate(d){
+  if(!teach.busy)return;
+  if(d.arr>teach.lastArr){teach.lastArr=d.arr;onTeachArrival(d);return}
+  if(d.s==='EMERGENCY_STOP'&&d.err!=='OBSTACLE'){teach.busy=false;
+    $('tmsg').textContent='Emergency stop. Press Clear stop, put the robot back on node '+teach.cur+', then drive again.';return}
+  if(d.s!=='IDLE'){teach.ran=true;return}
+  if(teach.ran||Date.now()-teach.sentAt>3000){teach.busy=false;
+    $('tmsg').textContent='The run stopped'+(d.err?' ('+errText(d.err)+')':'')+'. Fix the problem, then drive again from node '+teach.cur+'.'}
+}
+const teachMap=()=>({name:'Taught map',nodes:teach.nodes.map(n=>({id:n.id,name:n.name,uid:n.uid,x:n.x,y:n.y})),edges:teach.edges});
+function endTeach(){teach=null;$('tctl').hidden=true;$('tcancel').disabled=true;$('tstart').disabled=false;$('plan').disabled=false}
+$('tcancel').onclick=()=>{endTeach();$('tmsg').textContent='Teaching discarded.';drawMap()};
+$('tdl').onclick=()=>{if(!teach)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(teachMap(),null,2)],{type:'application/json'}));a.download='map.json';a.click()};
+$('tsave').onclick=async()=>{
+  if(!teach||teach.nodes.length<2||!teach.edges.length){$('tmsg').textContent='Drive to at least one other tag before saving.';return}
+  if(teach.busy){$('tmsg').textContent='Wait for the robot to reach the next tag first.';return}
+  try{const r=await fetch('/api/map',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(teachMap())});
+    if(!r.ok)throw new Error(await r.text());
+    endTeach();await loadMapJSON();$('tmsg').textContent='Map saved to the robot. You can plan deliveries now.';log('Map saved')}
+  catch(e){$('tmsg').textContent='Could not save the map: '+e.message}
+};
+
+// delivery tracking only starts once "Start delivery" was pressed and the robot was seen
+// running, so a robot already idle at the destination isn't reported as "complete", and a failed
+// run is reported instead of leaving a stale plan on screen.
+function trackDelivery(d){
+  if(!plan||!plan.sent)return;
+  if(d.s!=='IDLE'){plan.ran=true;return}
+  if(!plan.ran&&Date.now()-plan.sent<3000)return;
+  const dest=plan.path[plan.path.length-1];
+  if(d.node===dest&&!d.err){log('Delivery complete');clearPlan('Delivered to '+dest+'.')}
+  else{const msg='Delivery stopped at '+(d.node||'unknown')+(d.err?' ('+errText(d.err)+')':'')+'. Plan again from there.';log(msg);clearPlan(msg)}
+}
+
+let lastErr='',lastUid='';
+function updateDashboardUI(d){
+  const prevNode=tel.node; tel=d; if(teach)teachUpdate(d);
+  const s=$('state'); s.textContent=errText(d.s); s.className='badge '+d.s;
+  $('bat').textContent=d.bat.toFixed(2); $('pct').textContent=d.pct;
+  $('dist').textContent=d.d<0?'clear':d.d.toFixed(0);
+  $('node').textContent=d.node||'--'; $('hd').textContent=d.hd;
+  $('err').textContent=d.err?('⚠ '+errText(d.err)):'';
+  if(d.err&&d.err!==lastErr)log('Error: '+d.err); lastErr=d.err;
+  if(d.uid&&d.uid!==lastUid){lastUid=d.uid;$('uid').textContent=d.uid+(d.node==='?'?'  (not in map)':'');log('Tag '+d.uid+(d.node&&d.node!=='?'?' = node '+d.node:''))}
+  $('rf').textContent=d.rf?'OK':'FAULT'; $('gy').textContent=d.gy?'OK':'FAULT'; $('sens').textContent=!d.st?'not tested':d.sf===3?'check both':d.sf===1?'check left':d.sf===2?'check right':'OK';
+  $('prog').textContent=d.n?`${d.i}/${d.n}`:'--';
+  [['irL','Left',0],['irR','Right',1]].forEach(([id,nm,i])=>{const b=$(id),on=!!(d.ir&&d.ir[i]);b.classList.toggle('on',on);b.classList.toggle('bad',!!(d.st&&d.sf>>i&1));b.textContent=nm+': '+(on?'line':'floor')});
+  if(document.activeElement!==$('hdsel'))$('hdsel').value=String(d.hd);
+  // the manual button follows the robot. It used to stay "on" after an e-stop or a refused
+  // request, and "off" while the robot was still in manual mode after a reconnect.
+  if(Date.now()-manualReqAt>1000){const robotManual=d.s==='MANUAL_OVERRIDE'; if(robotManual!==manual)setManualUI(robotManual)}
+  if(d.node!==prevNode||d.s==='NODE_ARRIVED')drawMap();
+  trackDelivery(d);
+}
+loadMapJSON(); connect();
+</script>
+</body>
+</html>
